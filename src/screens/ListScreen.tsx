@@ -7,24 +7,44 @@ import { CategoryIcon } from '@/utils/iconLibrary'
 import { TaskFormModal } from '@/components/tasks/TaskFormModal'
 import { Modal } from '@/components/common/Modal'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
-import { showToast } from '@/components/common/Toast'
+import { showActionToast, showToast } from '@/components/common/Toast'
 import type { CheckInRecord, Task } from '@/types'
 
 export function ListScreen({ onBack }: { onBack?: () => void }) {
   const { tasks, records, categories, deleteRecord, deleteTask, archiveTask, restoreTask } = useStore()
   const [search, setSearch] = useState('')
   const [filterCat, setFilterCat] = useState<string | null>(null)
-  const [view, setView] = useState<'active' | 'archived'>('active')
+  const [view, setView] = useState<'active' | 'ended' | 'archived'>('active')
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null)
   const [showForm, setShowForm] = useState(false)
   const [showFilter, setShowFilter] = useState(false)
   const [editingRecord, setEditingRecord] = useState<CheckInRecord | null>(null)
   const [delTask, setDelTask] = useState<Task | null>(null)
 
-  const activeTasks = useMemo(() => tasks.filter((t) => !t.archivedAt), [tasks])
-  const archivedTasks = useMemo(() => tasks.filter((t) => t.archivedAt), [tasks])
+  const latestRecords = useMemo(() => {
+    const latest = new Map<string,CheckInRecord>()
+    for (const record of records) {
+      const previous = latest.get(record.taskId)
+      if (!previous || record.completedAt > previous.completedAt) latest.set(record.taskId,record)
+    }
+    return latest
+  }, [records])
+  const activeTasks = useMemo(
+    () => tasks.filter(task => !task.archivedAt && (task.recurrence !== 'none' || !latestRecords.has(task.id))),
+    [tasks,latestRecords]
+  )
+  const endedTasks = useMemo(
+    () => tasks.filter(task => !task.archivedAt && task.recurrence === 'none' && latestRecords.has(task.id))
+      .sort((a,b) => latestRecords.get(b.id)!.completedAt - latestRecords.get(a.id)!.completedAt),
+    [tasks,latestRecords]
+  )
+  const archivedTasks = useMemo(() => tasks.filter(task => task.archivedAt), [tasks])
+  const baseTasks = view === 'archived' ? archivedTasks : view === 'ended' ? endedTasks : activeTasks
 
-  const baseTasks = view === 'archived' ? archivedTasks : activeTasks
+  const handleArchive = (id:string) => {
+    archiveTask(id)
+    showActionToast({message:'已归档',actionText:'撤销',onAction:() => restoreTask(id)})
+  }
 
   const filteredTasks = useMemo(() => {
     return baseTasks.filter((t) => {
@@ -41,8 +61,8 @@ export function ListScreen({ onBack }: { onBack?: () => void }) {
   }, [baseTasks, search, filterCat])
 
   const todayRecords = useMemo(
-    () => records.filter((r) => r.date === fmtDate(new Date())),
-    [records]
+    () => records.filter(record => record.date === fmtDate(new Date()) && activeTasks.some(task => task.id === record.taskId)),
+    [records,activeTasks]
   )
 
   return (
@@ -88,18 +108,26 @@ export function ListScreen({ onBack }: { onBack?: () => void }) {
             <Icons.Filter size={16} />
           </button>
         </div>
-        <div className="mt-2 flex items-center gap-1 bg-gray-100 rounded-full p-0.5 w-fit">
+        <div className="mt-2 grid grid-cols-3 gap-0.5 bg-gray-100 rounded-full p-0.5">
           <button
             onClick={() => setView('active')}
-            className={`px-3 py-1 rounded-full text-xs font-medium transition ${
+            className={`px-1.5 py-2 rounded-full text-xs font-medium whitespace-nowrap transition ${
               view === 'active' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500'
             }`}
           >
             进行中 {activeTasks.length}
           </button>
           <button
+            onClick={() => setView('ended')}
+            className={'px-1.5 py-2 rounded-full text-xs font-medium whitespace-nowrap transition ' + (
+              view === 'ended' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500'
+            )}
+          >
+            已结束 {endedTasks.length}
+          </button>
+          <button
             onClick={() => setView('archived')}
-            className={`px-3 py-1 rounded-full text-xs font-medium transition ${
+            className={`px-1.5 py-2 rounded-full text-xs font-medium whitespace-nowrap transition ${
               view === 'archived' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500'
             }`}
           >
@@ -110,7 +138,7 @@ export function ListScreen({ onBack }: { onBack?: () => void }) {
 
       {view === 'active' && todayRecords.length > 0 && (
         <div className="px-4 py-2">
-          <div className="text-xs text-gray-500 mb-1">今天已打卡 {todayRecords.length} 项</div>
+          <div className="text-xs text-gray-500 mb-1">今天已完成的重复事项 {todayRecords.length} 项</div>
           <div className="flex gap-2 overflow-x-auto no-scrollbar pb-2">
             {todayRecords.map((r) => {
               const cat = categories.find((c) => c.id === r.categoryId)
@@ -133,7 +161,7 @@ export function ListScreen({ onBack }: { onBack?: () => void }) {
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto px-3 pb-24">
+      <div className="flex-1 overflow-y-auto px-3 pb-24" aria-label="任务列表">
         {filteredTasks.length === 0 ? (
           <div className="text-center py-20 text-gray-400">
             <p className="text-sm">没有匹配的任务</p>
@@ -143,6 +171,7 @@ export function ListScreen({ onBack }: { onBack?: () => void }) {
             {filteredTasks.map((task, i) => {
               const cat = categories.find((c) => c.id === task.categoryId)
               const todayRec = todayRecords.find((r) => r.taskId === task.id)
+              const endedRecord = view === 'ended' ? latestRecords.get(task.id) : undefined
               return (
                 <div
                   key={task.id}
@@ -155,6 +184,15 @@ export function ListScreen({ onBack }: { onBack?: () => void }) {
                       <div className="shrink-0 mt-0.5 w-9 h-9 rounded-full flex items-center justify-center bg-gray-50 text-gray-300">
                         <Icons.Archive size={15} />
                       </div>
+                    ) : endedRecord ? (
+                      <button
+                        type="button"
+                        onClick={() => setEditingRecord(endedRecord)}
+                        className="shrink-0 mt-0.5 w-9 h-9 rounded-full flex items-center justify-center bg-green-50 text-green-600"
+                        aria-label={'查看完成记录：'+task.title}
+                      >
+                        <Icons.Check size={16}/>
+                      </button>
                     ) : todayRec ? (
                       // 进行中且今日已打卡：纯展示完成标记（列表仅作展示，不提供打卡入口）
                       <div
@@ -178,7 +216,9 @@ export function ListScreen({ onBack }: { onBack?: () => void }) {
                       >
                         <div className="flex items-center gap-1.5 text-xs text-gray-500 mb-1">
                           <Icons.Clock size={11} />
-                          <span>{task.scheduledTime || '未排期'}</span>
+                          <span>{endedRecord
+                            ? '完成于 '+dt.format(new Date(endedRecord.completedAt),'MM-dd HH:mm')
+                            : (task.scheduledDate ? task.scheduledDate.slice(5)+' ' : '')+(task.scheduledTime || (task.calendarAllDay ? '全天' : '未排期'))}</span>
                           {task.recurrence !== 'none' && (
                             <span className="text-gray-400">
                               <Icons.Repeat size={10} />
@@ -217,6 +257,16 @@ export function ListScreen({ onBack }: { onBack?: () => void }) {
                           title="恢复"
                         >
                           <Icons.RotateCcw size={15} />
+                        </button>
+                      ) : view === 'active' ? (
+                        <button
+                          type="button"
+                          onClick={() => handleArchive(task.id)}
+                          className="shrink-0 w-9 h-9 rounded-full bg-gray-100 text-gray-500 flex items-center justify-center active:scale-95"
+                          aria-label={'归档任务：'+task.title}
+                          title="归档"
+                        >
+                          <Icons.Archive size={15}/>
                         </button>
                       ) : (
                         <button
@@ -270,6 +320,11 @@ export function ListScreen({ onBack }: { onBack?: () => void }) {
       <TaskFormModal
         open={showForm}
         taskId={editingTaskId}
+        onArchive={view === 'active' ? id => {
+          handleArchive(id)
+          setShowForm(false)
+          setEditingTaskId(null)
+        } : undefined}
         onClose={() => {
           setShowForm(false)
           setEditingTaskId(null)
