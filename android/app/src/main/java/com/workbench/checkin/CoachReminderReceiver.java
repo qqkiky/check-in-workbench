@@ -144,11 +144,7 @@ public class CoachReminderReceiver extends BroadcastReceiver {
         }
     }
     static synchronized void restore(Context context)throws Exception{
-        JSONObject values=PrivateStoragePlugin.readValues(context),config=new JSONObject(values.optString("wb.coach.reminders.v1","{}"));
-        for(String key:prefs(context).getAll().keySet()){
-            JSONObject event=new JSONObject(prefs(context).getString(key,"{}"));
-            if(!config.optBoolean("enabled")||event.optLong("at")<System.currentTimeMillis()-4*3600000L){cancel(context,key);prefs(context).edit().remove(key).apply();}
-            else if(!event.optBoolean("finished"))schedule(context,key,Math.max(System.currentTimeMillis()+1000,event.optLong("nextAt",event.getLong("at"))));
-        }
+        // On upgrade and boot, retire alarms from versions that sent app task notifications.
+        reconcile(context,new JSONArray());
     }
 }

@@ -13,6 +13,7 @@ import android.provider.CalendarContract;
 import android.provider.CalendarContract.Events;
 import android.provider.CalendarContract.Calendars;
 import android.provider.CalendarContract.Reminders;
+import android.provider.CalendarContract.CalendarAlerts;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.Set;
@@ -46,14 +47,18 @@ public class CalendarRepositoryTest {
     @Test public void earlyCompletionCancelsOnlyThatOccurrenceAndUndoRestoresReminder() throws Exception {
         String today="habit@2026-11-22",tomorrow="habit@2026-11-23";
         long id=add(today),next=add(tomorrow);
+        provider.alerts.put(id,CalendarAlerts.STATE_SCHEDULED);provider.alerts.put(next,CalendarAlerts.STATE_SCHEDULED);
         assertEquals(id,repository.upsertEvent(today,"demo",1000000,2000000,0,"",true,true));
         assertEquals(0,(int)provider.events.get(id).getAsInteger(Events.HAS_ALARM));
         assertFalse(provider.reminders.contains(id));
+        assertEquals(CalendarAlerts.STATE_DISMISSED,provider.alerts.get(id).intValue());
+        assertEquals(CalendarAlerts.STATE_SCHEDULED,provider.alerts.get(next).intValue());
         assertTrue(provider.reminders.contains(next));
         // Repair leftover provider reminders even if the outgoing completion snapshot matches.
-        provider.reminders.add(id);
+        provider.reminders.add(id);provider.alerts.put(id,CalendarAlerts.STATE_FIRED);
         repository.upsertEvent(today,"demo",1000000,2000000,0,"",true,true);
         assertFalse(provider.reminders.contains(id));
+        assertEquals(CalendarAlerts.STATE_DISMISSED,provider.alerts.get(id).intValue());
         repository.upsertEvent(today,"demo",1000000,2000000,0,"",false,true);
         assertEquals(1,(int)provider.events.get(id).getAsInteger(Events.HAS_ALARM));
         assertTrue(provider.reminders.contains(id));
@@ -180,7 +185,7 @@ public class CalendarRepositoryTest {
     }
 
     public static class FakeCalendar extends ContentProvider {
-        final Map<Long,ContentValues> events=new HashMap<>();final Set<Long> reminders=new HashSet<>();final Map<Long,Integer> reminderMinutes=new HashMap<>();
+        final Map<Long,Integer> alerts=new HashMap<>();final Map<Long,ContentValues> events=new HashMap<>();final Set<Long> reminders=new HashSet<>();final Map<Long,Integer> reminderMinutes=new HashMap<>();
         boolean calendarExists=true,sourceExists=true,visible=true,failQueries;long next=100;int inserts,updates;
         @Override public boolean onCreate(){return true;}
         @Override public Cursor query(Uri uri,String[] projection,String selection,String[] args,String order) {
@@ -217,7 +222,7 @@ public class CalendarRepositoryTest {
             if(uri.getPath().startsWith("/reminders")){long id=values.getAsLong(Reminders.EVENT_ID);reminders.add(id);reminderMinutes.put(id,values.getAsInteger(Reminders.MINUTES));return ContentUris.withAppendedId(Reminders.CONTENT_URI,1);}
             long id=next++;ContentValues value=new ContentValues(values);value.put(Events._ID,id);value.put(Events.DELETED,0);events.put(id,value);inserts++;return ContentUris.withAppendedId(Events.CONTENT_URI,id);
         }
-        @Override public int update(Uri uri,ContentValues values,String selection,String[] args) {ContentValues value=events.get(Long.parseLong(args[0]));if(value==null)return 0;value.putAll(values);updates++;return 1;}
+        @Override public int update(Uri uri,ContentValues values,String selection,String[] args) {if(uri.getPath().startsWith("/calendar_alerts")){long id=Long.parseLong(args[0]);if(!alerts.containsKey(id))return 0;alerts.put(id,values.getAsInteger(CalendarAlerts.STATE));return 1;}ContentValues value=events.get(Long.parseLong(args[0]));if(value==null)return 0;value.putAll(values);updates++;return 1;}
         @Override public int delete(Uri uri,String selection,String[] args) {long id=Long.parseLong(args[0]);return uri.getPath().startsWith("/reminders")?(reminders.remove(id)?1:0):(events.remove(id)!=null?1:0);}
         @Override public String getType(Uri uri){return null;}
     }

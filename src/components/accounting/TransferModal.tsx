@@ -1,3 +1,4 @@
+import { AMOUNT_KEYS, calculateAmount, pressAmountKey } from '@/utils/amountCalculator'
 import { TextInput } from '@/components/common/TextField'
 import { useEffect, useMemo, useState } from 'react'
 import type { Account, Transaction, Transfer } from '@/types'
@@ -19,7 +20,6 @@ interface Props {
   onDelete?: (id: string) => void
 }
 
-const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'del']
 
 /** 账户横向选择条：禁用项用于避免转出=转入 */
 function AccountPicker({
@@ -119,28 +119,14 @@ export function TransferModal({
     return computeBalances(accounts, transactions, base)
   }, [accounts, transactions, transfers, initial])
 
-  const press = (k: string) => {
-    setAmount((a) => {
-      if (k === 'del') return a.slice(0, -1)
-      if (k === '.') {
-        if (a.includes('.')) return a
-        return a === '' ? '0.' : a + '.'
-      }
-      if (a.includes('.')) {
-        const dec = a.split('.')[1] || ''
-        if (dec.length >= 2) return a
-      }
-      if (a === '0') return k
-      return a + k
-    })
-  }
+  const press = (key: string) => setAmount(value => pressAmountKey(value,key))
 
   const swap = () => {
     setFromId(toId)
     setToId(fromId)
   }
 
-  const amountNum = parseFloat(amount) || 0
+  const amountNum = calculateAmount(amount) ?? 0
   const feeNum = parseFloat(fee) || 0
   const fromAcc = accounts.find((a) => a.id === fromId)
   const toAcc = accounts.find((a) => a.id === toId)
@@ -213,7 +199,7 @@ export function TransferModal({
         <>
           {/* 金额 */}
           <div className="text-center py-2">
-            <span className="text-4xl font-bold text-gray-900 tabular-nums">¥{amount || '0'}</span>
+            <span className="text-3xl font-bold text-gray-900 tabular-nums break-all">¥{amount || '0'}</span>
             {feeNum > 0 && (
               <div className="text-[11px] text-amber-600 mt-1">另扣手续费 {formatMoney(feeNum)}</div>
             )}
@@ -302,12 +288,16 @@ export function TransferModal({
             </div>
           )}
 
+      {/[+-]/.test(amount.slice(1)) && <p className="mb-2 text-center text-sm text-gray-500" aria-live="polite">
+        {calculateAmount(amount) === null ? '请输入完整算式' : '＝ '+calculateAmount(amount)!.toFixed(2)}
+      </p>}
           {/* 数字键盘 */}
-          <div className="grid grid-cols-3 gap-2 mb-4">
-            {KEYS.map((k) => (
+          <div className="grid grid-cols-4 gap-2 mb-4">
+            {AMOUNT_KEYS.map((k) => (
               <button
                 key={k}
                 onClick={() => press(k)}
+            aria-label={k === 'del' ? '删除一位' : k === 'C' ? '清空金额' : k}
                 className="h-12 rounded-xl bg-white shadow-card text-lg font-medium active:scale-95 text-gray-800"
               >
                 {k === 'del' ? <Icons.X size={18} className="mx-auto" /> : k}

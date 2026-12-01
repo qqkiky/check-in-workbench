@@ -3,18 +3,18 @@ import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 let serial=0;
 async function fixture(){
- const ctx={values:new Map(),state:{initialized:true,tasks:[],records:[],accounts:[],transactions:[],notes:[],transfers:[],acctCategories:[]},calendar:0,platform:'web',requests:[]};
+ const ctx={values:new Map(),state:{initialized:true,tasks:[],records:[],accounts:[],transactions:[],notes:[],transfers:[],acctCategories:[]},calendar:0,platform:'web',requests:[],listeners:[]};
  ctx.state.reload=()=>{ctx.state.tasks=JSON.parse(ctx.values.get('wb.tasks.v1')||'[]')};
  ctx.state.addRecord=record=>ctx.state.records.unshift({...record,id:crypto.randomUUID()});
  ctx.state.deleteRecord=id=>{ctx.state.records=ctx.state.records.filter(row=>row.id!==id)};
  globalThis.coachTest=ctx;
  const modules={
-  '@/store':`export const useStore={getState:()=>globalThis.coachTest.state};`,
+  '@/store':`export const useStore={getState:()=>globalThis.coachTest.state,subscribe:fn=>globalThis.coachTest.listeners.push(fn)};`,
   './appStorage':`export const appStorage={getItem:k=>globalThis.coachTest.values.get(k),setItem:(k,v)=>globalThis.coachTest.values.set(k,v),removeItem:k=>globalThis.coachTest.values.delete(k)};export const flushPrivateStorage=async()=>{if(globalThis.coachTest.diskError)throw Error('disk failed')};export const saveStorageBatch=async data=>{if(globalThis.coachTest.diskError)throw Error('disk failed');for(const [k,v]of Object.entries(data))globalThis.coachTest.values.set(k,v)};`,
   '@/capacitor/task-calendar':`export const isCalendarSyncEnabled=()=>true;export const syncTasksToCalendar=async()=>{globalThis.coachTest.calendar++};`,
   '@capacitor/core':`export const Capacitor={getPlatform:()=>globalThis.coachTest.platform};export const registerPlugin=()=>({request:options=>globalThis.coachTest.native(options),status:async()=>({granted:true,exact:true}),sync:async data=>globalThis.coachTest.requests.push(data)});`,
  };
- const bundle=await build({stdin:{contents:"export * from './src/services/coach.ts';export * from './src/services/coachReminders.ts';export * from './src/services/agent.ts';",resolveDir:process.cwd()},bundle:true,write:false,format:'esm',platform:'node',plugins:[{name:'coach-test',setup(b){b.onResolve({filter:/.*/},a=>modules[a.path]?{path:a.path,namespace:'test'}:null);b.onLoad({filter:/.*/,namespace:'test'},a=>({contents:modules[a.path],loader:'js'}));}}]});
+ const bundle=await build({stdin:{contents:"export * from './src/services/coach.ts';export * from './src/services/coachReminders.ts';export * from './src/services/calendarPlan.ts';export * from './src/services/agent.ts';",resolveDir:process.cwd()},bundle:true,write:false,format:'esm',platform:'node',plugins:[{name:'coach-test',setup(b){b.onResolve({filter:/.*/},a=>modules[a.path]?{path:a.path,namespace:'test'}:null);b.onLoad({filter:/.*/,namespace:'test'},a=>({contents:modules[a.path],loader:'js'}));}}]});
  const api=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64')+'#'+(++serial));
  return {ctx,api};
 }
@@ -66,14 +66,21 @@ test('manual reschedules are facts in coach context; unchanged reloads and priva
  api.observeScheduleChanges(before,before.map(task=>({...task,scheduledDate:'2026-11-06'})));
  const context=api.coachContext('安排');assert.ok(context.includes('阅读'));assert.ok(context.includes('2026-11-06'));assert.ok(!context.includes('PRIVATE'));
 });
-test('notification schedules exclude completed, deleted and untimed tasks, and updates use current times without cloud or private notes',async()=>{
- const {ctx,api}=await fixture(),day=date();ctx.values.set('wb.coach.reminders.v1',JSON.stringify({enabled:true}));
- const base={id:'read',title:'阅读',scheduledDate:day,scheduledTime:'20:00',recurrence:'none',description:'PRIVATE',createdAt:1};
- ctx.state.tasks=[base,{...base,id:'done'},{...base,id:'deleted',archivedAt:1},{...base,id:'untimed',scheduledTime:undefined}];ctx.state.records=[{taskId:'done',date:day,completedAt:Date.now()}];
- const now=new Date(day+'T19:00:00'),events=api.reminderEvents(now);assert.equal(events.length,1);assert.ok(!JSON.stringify(events).includes('PRIVATE'));
- ctx.state.tasks[0]={...base,scheduledTime:'21:00'};assert.equal(new Date(api.reminderEvents(now)[0].at).getHours(),21);
- ctx.values.set('wb.coach.reminders.v1',JSON.stringify({enabled:false}));assert.deepEqual(api.reminderEvents(now),[]);
+test('legacy app alarms are cleared even when the old follow-up setting is enabled',async()=>{
+ const {ctx,api}=await fixture();ctx.platform='android';
+ ctx.values.set('wb.coach.reminders.v1',JSON.stringify({enabled:true,interval:15}));
+ await api.syncCoachReminders();assert.deepEqual(ctx.requests,[{events:[]}]);
+ const saved={window:globalThis.window,document:globalThis.document,setInterval:globalThis.setInterval};
+ globalThis.window={addEventListener(){},dispatchEvent(){}};globalThis.document={addEventListener(){}};globalThis.setInterval=()=>0;
+ try {
+  api.initCoachReminders();await api.syncCoachReminders();
+  assert.equal(JSON.parse(ctx.values.get('wb.coach.reminders.v1')).enabled,false);
+  ctx.state.tasks=[{id:'new',title:'新事项',recurrence:'daily',scheduledTime:'20:00'}];
+  ctx.listeners[0]();await api.syncCoachReminders();
+  assert.ok(ctx.requests.length>=3);assert.ok(ctx.requests.every(request=>request.events.length===0));
+ } finally {Object.assign(globalThis,saved)}
 });
+
 test('model memory proposals remain local drafts, tool status is truthful, and rejection updates future chat history',async()=>{
  const {ctx,api}=await fixture();ctx.platform='android';
  const config={url:'https://test.example',key:'SECRET',model:'test'};ctx.values.set('wb.assistant.agent.connection.v1',JSON.stringify(config));
@@ -89,7 +96,7 @@ test('a future-start habit in an adopted plan has no reminders before its confir
  const day=start.getFullYear()+'-'+String(start.getMonth()+1).padStart(2,'0')+'-'+String(start.getDate()).padStart(2,'0');
  await api.proposeCoach({action:'suggest_plan',items:[{title:'未来开始阅读',date:day,time:'20:00',recurrence:'daily'}]});
  await api.acceptProposal(api.readProposals()[0].id);ctx.values.set('wb.coach.reminders.v1',JSON.stringify({enabled:true}));
- const events=api.reminderEvents(new Date(date()+'T08:00:00'));assert.ok(events.length>0);assert.ok(events.every(event=>event.date>=day));
+ const events=ctx.state.tasks.flatMap(task=>api.buildCalendarEvents(task,[],new Date(date()+'T08:00:00')));assert.ok(events.length>0);assert.ok(events.every(event=>event.taskId.split('@').pop()>=day));
 });
 
 test('confirmed goal splitting and linked plan track real completion without rewriting the source memory',async()=>{

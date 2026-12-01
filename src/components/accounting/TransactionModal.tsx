@@ -1,3 +1,4 @@
+import { AMOUNT_KEYS, calculateAmount, pressAmountKey } from '@/utils/amountCalculator'
 import { TextInput } from '@/components/common/TextField'
 import { useEffect, useMemo, useState } from 'react'
 import type { Transaction, AcctCategory, Account, TxnType } from '@/types'
@@ -17,7 +18,6 @@ interface Props {
   onDelete?: (id: string) => void
 }
 
-const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'del']
 
 export function TransactionModal({
   open,
@@ -67,24 +67,9 @@ export function TransactionModal({
     [categories, type]
   )
 
-  const press = (k: string) => {
-    setAmount((a) => {
-      if (k === 'del') return a.slice(0, -1)
-      if (k === '.') {
-        if (a.includes('.')) return a
-        return a === '' ? '0.' : a + '.'
-      }
-      // digit
-      if (a.includes('.')) {
-        const dec = a.split('.')[1] || ''
-        if (dec.length >= 2) return a
-      }
-      if (a === '0') return k
-      return a + k
-    })
-  }
+  const press = (key: string) => setAmount(value => pressAmountKey(value,key))
 
-  const amountNum = parseFloat(amount)
+  const amountNum = calculateAmount(amount) ?? 0
   const valid = amountNum > 0 && !!categoryId && !!accountId
 
   const handleSave = () => {
@@ -154,17 +139,21 @@ export function TransactionModal({
 
       {/* 金额显示 */}
       <div className="text-center py-3">
-        <span className="text-4xl font-bold text-gray-900 tabular-nums">
+        <span className="text-3xl font-bold text-gray-900 tabular-nums break-all">
           {type === 'expense' ? '-' : '+'}¥{amount || '0'}
         </span>
       </div>
 
+      {/[+-]/.test(amount.slice(1)) && <p className="mb-2 text-center text-sm text-gray-500" aria-live="polite">
+        {calculateAmount(amount) === null ? '请输入完整算式' : '＝ '+calculateAmount(amount)!.toFixed(2)}
+      </p>}
       {/* 数字键盘 */}
-      <div className="grid grid-cols-3 gap-2 mb-4">
-        {KEYS.map((k) => (
+      <div className="grid grid-cols-4 gap-2 mb-4">
+        {AMOUNT_KEYS.map((k) => (
           <button
             key={k}
             onClick={() => press(k)}
+            aria-label={k === 'del' ? '删除一位' : k === 'C' ? '清空金额' : k}
             className="h-12 rounded-xl bg-white shadow-card text-lg font-medium active:scale-95 text-gray-800"
           >
             {k === 'del' ? <Icons.X size={18} className="mx-auto" /> : k}

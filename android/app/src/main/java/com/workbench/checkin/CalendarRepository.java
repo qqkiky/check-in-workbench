@@ -8,6 +8,7 @@ import android.provider.CalendarContract;
 import android.provider.CalendarContract.Calendars;
 import android.provider.CalendarContract.Events;
 import android.provider.CalendarContract.Reminders;
+import android.provider.CalendarContract.CalendarAlerts;
 import java.util.TimeZone;
 import java.util.Set;
 import java.util.HashSet;
@@ -336,6 +337,12 @@ public final class CalendarRepository {
         context.getSharedPreferences("calendar-events", 0).edit().putLong(taskId, eventId).apply();
         context.getSharedPreferences("calendar-external",0).edit().putBoolean(taskId,external).apply();
         context.getSharedPreferences("calendar-origins",0).edit().putLong(taskId,calId).apply();
+
+        if (completed || !reminderEnabled) {
+            // Removing Reminders alone leaves already scheduled/fired CalendarAlerts behind.
+            ContentValues alert=new ContentValues();alert.put(CalendarAlerts.STATE,CalendarAlerts.STATE_DISMISSED);
+            cr.update(CalendarAlerts.CONTENT_URI,alert,CalendarAlerts.EVENT_ID+"=?",new String[]{String.valueOf(eventId)});
+        }
 
         if (adjustReminders && !completed && reminderEnabled) {
             ContentValues rem = new ContentValues();

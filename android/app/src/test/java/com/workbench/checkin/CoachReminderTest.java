@@ -47,6 +47,15 @@ public class CoachReminderTest {
   assertEquals(3,new JSONObject(CoachReminderReceiver.prefs(context).getString(event.getString("key"),"")).getInt("stage"));
   CoachReminderReceiver.reconcile(context,new JSONArray());assertEquals(0,CoachReminderReceiver.prefs(context).getAll().size());
  }
+ @Test public void upgradeAndBootClearLegacyAlarmsInsteadOfRestoringThem()throws Exception{
+  JSONObject input=new JSONObject(event.toString()).put("title","PrivateTitle").put("rule",CoachReminderReceiver.rule(task));
+  CoachReminderReceiver.reconcile(context,new JSONArray().put(input));
+  android.app.AlarmManager manager=(android.app.AlarmManager)context.getSystemService(Context.ALARM_SERVICE);
+  assertFalse(org.robolectric.Shadows.shadowOf(manager).getScheduledAlarms().isEmpty());
+  CoachReminderReceiver.restore(context);
+  assertTrue(CoachReminderReceiver.prefs(context).getAll().isEmpty());
+  assertTrue(org.robolectric.Shadows.shadowOf(manager).getScheduledAlarms().isEmpty());
+ }
  @Test public void recurringAlarmExtendsFutureOccurrencesWithoutPrivateText()throws Exception{
   CoachReminderReceiver.extend(context,task,event);
   assertTrue(CoachReminderReceiver.prefs(context).contains("read@2026-11-06"));
