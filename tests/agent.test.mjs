@@ -238,10 +238,11 @@ test('semantic task context and a follow-up pronoun operate the same item withou
 });
 test('local habit rescheduling detaches just one occurrence and preserves later habits',async()=>{
  const {fixture:f,service:a}=await load();const today=new Date();const day=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
+ const tomorrow=new Date(today);tomorrow.setDate(today.getDate()+1);const movedDay=[tomorrow.getFullYear(),String(tomorrow.getMonth()+1).padStart(2,'0'),String(tomorrow.getDate()).padStart(2,'0')].join('-');
  f.state.tasks=[{id:'habit',title:'锻炼',recurrence:'daily',scheduledTime:'20:00',categoryId:'life',createdAt:Date.now()-86400000}];
- await a.executeWorkbench({action:'update_task',query:'habit',targetDate:day,date:'2026-12-01'});
+ await a.executeWorkbench({action:'update_task',query:'habit',targetDate:day,date:movedDay});
  assert.equal(f.state.tasks.length,2);const habit=f.state.tasks.find(task=>task.id==='habit'),moved=f.state.tasks.find(task=>task.id!=='habit');
- assert.equal(habit.recurrence,'daily');assert.deepEqual(habit.excludedDates,[day]);assert.equal(moved.recurrence,'none');assert.equal(moved.scheduledDate,'2026-12-01');assert.equal(moved.scheduledTime,'20:00');
+ assert.equal(habit.recurrence,'daily');assert.deepEqual(habit.excludedDates,[day]);assert.equal(moved.recurrence,'none');assert.equal(moved.scheduledDate,movedDay);assert.equal(moved.scheduledTime,'20:00');
 });
 
 test('changing a daily task to weekly with a start date updates the original task',async()=>{
