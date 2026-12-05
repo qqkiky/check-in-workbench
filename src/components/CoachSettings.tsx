@@ -36,7 +36,7 @@ export function CoachSettings({disabled=false}:{disabled?:boolean}) {
      <p className="text-xs text-gray-400">今天已发起 {dailyStatus().used}/2 次。请求前记录额度；失败也不自动重复调用。关闭不影响普通任务提醒。AI 建议须采纳才会写入目标或计划。</p>
     </section>
     <section className="space-y-3 border-t pt-4"><h2 className="font-semibold">事项提醒</h2>
-     <p className="text-xs text-gray-500">事项统一由小米日历提醒手机和手环，期待不再重复发送事项通知。当天完成或跳过后取消本次提醒，下一次重复安排仍会提醒。</p>
+     <p className="text-xs text-gray-500">事项统一由小米日历提醒手机和手环，期待不再重复发送事项通知。当天完成后移除本次日历日程，撤回完成时恢复；跳过时取消本次安排，下一次重复安排仍会提醒。</p>
      <p className="text-xs text-gray-500">请保持系统日历同步开启，并在小米运动健康的 App 通知中允许“小米日历”。早晚 AI 目标跟进保留独立设置。</p>
     </section>
     {error&&<p role="alert" className="text-red-600 bg-red-50 rounded-xl p-3">{error}</p>}

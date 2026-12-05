@@ -44,24 +44,33 @@ public class CalendarRepositoryTest {
     }
     private long add(String key) throws Exception {return repository.upsertEvent(key,"demo",1000000,2000000,0,"",false,true);}
 
-    @Test public void earlyCompletionCancelsOnlyThatOccurrenceAndUndoRestoresReminder() throws Exception {
+    @Test public void earlyCompletionRemovesOnlyThatOccurrenceAndUndoRestoresReminder() throws Exception {
         String today="habit@2026-11-22",tomorrow="habit@2026-11-23";
-        long id=add(today),next=add(tomorrow);
+        long id=add(today),next=add(tomorrow),other=add("other@2026-11-22");
         provider.alerts.put(id,CalendarAlerts.STATE_SCHEDULED);provider.alerts.put(next,CalendarAlerts.STATE_SCHEDULED);
-        assertEquals(id,repository.upsertEvent(today,"demo",1000000,2000000,0,"",true,true));
-        assertEquals(0,(int)provider.events.get(id).getAsInteger(Events.HAS_ALARM));
-        assertFalse(provider.reminders.contains(id));
-        assertEquals(CalendarAlerts.STATE_DISMISSED,provider.alerts.get(id).intValue());
+        assertEquals(0,repository.upsertEvent(today,"demo",1000000,2000000,0,"",true,true));
+        assertFalse(provider.events.containsKey(id));assertFalse(provider.reminders.contains(id));assertFalse(provider.alerts.containsKey(id));
+        assertTrue(provider.events.containsKey(next));assertTrue(provider.reminders.contains(next));assertTrue(provider.events.containsKey(other));
         assertEquals(CalendarAlerts.STATE_SCHEDULED,provider.alerts.get(next).intValue());
-        assertTrue(provider.reminders.contains(next));
-        // Repair leftover provider reminders even if the outgoing completion snapshot matches.
-        provider.reminders.add(id);provider.alerts.put(id,CalendarAlerts.STATE_FIRED);
+        assertFalse(context.getSharedPreferences("calendar-events",0).contains(today));
+        assertEquals(0,repository.collectDeletions().length());
+        int inserts=provider.inserts;
         repository.upsertEvent(today,"demo",1000000,2000000,0,"",true,true);
-        assertFalse(provider.reminders.contains(id));
-        assertEquals(CalendarAlerts.STATE_DISMISSED,provider.alerts.get(id).intValue());
-        repository.upsertEvent(today,"demo",1000000,2000000,0,"",false,true);
-        assertEquals(1,(int)provider.events.get(id).getAsInteger(Events.HAS_ALARM));
-        assertTrue(provider.reminders.contains(id));
+        assertEquals(inserts,provider.inserts);assertEquals(0,repository.collectDeletions().length());
+        long restored=add(today);assertTrue(restored>0);assertNotEquals(id,restored);
+        assertTrue(provider.reminders.contains(restored));assertEquals(restored,add(today));
+        assertEquals(1,(int)provider.events.get(restored).getAsInteger(Events.HAS_ALARM));
+    }
+
+    @Test public void existingCompletedDayFromOlderVersionIsRemovedAndDeleteFailureCanRetry() throws Exception {
+        String key="one@2026-11-22";long id=add(key);
+        provider.events.get(id).put(Events.TITLE,"✅ 已完成｜demo");
+        provider.events.get(id).put(Events.HAS_ALARM,0);provider.refuseDeletes=true;
+        assertThrows(Exception.class,()->repository.upsertEvent(key,"demo",1000000,2000000,0,"",true,false));
+        assertTrue(provider.events.containsKey(id));assertTrue(context.getSharedPreferences("calendar-events",0).contains(key));
+        assertEquals(0,repository.collectDeletions().length());provider.refuseDeletes=false;
+        assertEquals(0,repository.upsertEvent(key,"demo",1000000,2000000,0,"",true,false));
+        assertFalse(provider.events.containsKey(id));assertEquals(0,repository.collectDeletions().length());
     }
 
     @Test public void automaticOneOffRolloverReusesTheCalendarRowAndMovesItsReminder() throws Exception {
@@ -133,8 +142,8 @@ public class CalendarRepositoryTest {
     }
     @Test public void existingEventIsUpdatedInPlaceAndVisibilityIsNotDeletion() throws Exception {
         String key="one@2026-11-02";long id=add(key);provider.visible=false;
-        assertEquals(0,repository.collectDeletions().length());assertEquals(id,repository.upsertEvent(key,"done",1000000,2000000,0,"",true,false));
-        assertEquals("✅ 已完成｜done",provider.events.get(id).getAsString(Events.TITLE));assertFalse(provider.reminders.contains(id));
+        assertEquals(0,repository.collectDeletions().length());assertEquals(id,repository.upsertEvent(key,"edited",1000000,2000000,0,"",false,false));
+        assertEquals("edited",provider.events.get(id).getAsString(Events.TITLE));assertFalse(provider.reminders.contains(id));
     }
     @Test public void editsInCalendarAreReadBeforeAnAppWriteAndIdenticalWritesAreQuiet() throws Exception {
         String key="one@2026-11-02";long id=add(key);
@@ -186,7 +195,7 @@ public class CalendarRepositoryTest {
 
     public static class FakeCalendar extends ContentProvider {
         final Map<Long,Integer> alerts=new HashMap<>();final Map<Long,ContentValues> events=new HashMap<>();final Set<Long> reminders=new HashSet<>();final Map<Long,Integer> reminderMinutes=new HashMap<>();
-        boolean calendarExists=true,sourceExists=true,visible=true,failQueries;long next=100;int inserts,updates;
+        boolean calendarExists=true,sourceExists=true,visible=true,failQueries,refuseDeletes;long next=100;int inserts,updates;
         @Override public boolean onCreate(){return true;}
         @Override public Cursor query(Uri uri,String[] projection,String selection,String[] args,String order) {
             if(failQueries)return null;
@@ -223,7 +232,12 @@ public class CalendarRepositoryTest {
             long id=next++;ContentValues value=new ContentValues(values);value.put(Events._ID,id);value.put(Events.DELETED,0);events.put(id,value);inserts++;return ContentUris.withAppendedId(Events.CONTENT_URI,id);
         }
         @Override public int update(Uri uri,ContentValues values,String selection,String[] args) {if(uri.getPath().startsWith("/calendar_alerts")){long id=Long.parseLong(args[0]);if(!alerts.containsKey(id))return 0;alerts.put(id,values.getAsInteger(CalendarAlerts.STATE));return 1;}ContentValues value=events.get(Long.parseLong(args[0]));if(value==null)return 0;value.putAll(values);updates++;return 1;}
-        @Override public int delete(Uri uri,String selection,String[] args) {long id=Long.parseLong(args[0]);return uri.getPath().startsWith("/reminders")?(reminders.remove(id)?1:0):(events.remove(id)!=null?1:0);}
+        @Override public int delete(Uri uri,String selection,String[] args) {
+            long id=Long.parseLong(args[0]);
+            if(uri.getPath().startsWith("/reminders"))return reminders.remove(id)?1:0;
+            if(refuseDeletes)return 0;
+            boolean removed=events.remove(id)!=null;if(removed){reminders.remove(id);alerts.remove(id);}return removed?1:0;
+        }
         @Override public String getType(Uri uri){return null;}
     }
 }

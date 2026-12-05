@@ -299,6 +299,9 @@ public final class CalendarRepository {
             context.getSharedPreferences("calendar-deletions",0).edit().putBoolean(taskId,true).apply();
             return 0;
         }
+        // Remove the occurrence itself: Xiaomi Calendar may retain a reminder after HAS_ALARM is cleared.
+        // deleteEvent also clears our mapping, so this is not imported as a user deletion.
+        if(completed){deleteEvent(taskId);return 0;}
         JSONObject previous=existing>0?eventSnapshot(existing):null;
         long calId=previous!=null?previous.getLong("calendarId"):getWritableCalendarId();
         boolean external=!ownedCalendarIds().contains(calId);
@@ -306,22 +309,22 @@ public final class CalendarRepository {
 
         String outgoing=fingerprint(new JSONObject().put("title",title).put("start",startMillis).put("end",endMillis)
             .put("lead",reminderLeadMin).put("completed",completed).put("reminder",reminderEnabled).put("allDay",allDay).toString());
-        if(!completed&&existing>0&&outgoing.equals(context.getSharedPreferences("calendar-outgoing",0).getString(taskId,null))
+        if(existing>0&&outgoing.equals(context.getSharedPreferences("calendar-outgoing",0).getString(taskId,null))
             &&fingerprint(eventSnapshot(existing).toString()).equals(context.getSharedPreferences("calendar-snapshots",0).getString(taskId,null)))return existing;
 
         ContentValues ev = new ContentValues();
         ev.put(Events.CALENDAR_ID, calId);
-        ev.put(Events.TITLE, completed ? "✅ 已完成｜" + title : title);
+        ev.put(Events.TITLE, title);
         ev.put(Events.DTSTART, startMillis);
         ev.put(Events.DTEND, endMillis);
         ev.put(Events.EVENT_TIMEZONE, allDay?"UTC":TimeZone.getDefault().getID());
         ev.put(Events.ALL_DAY,allDay?1:0);
-        ev.put(Events.HAS_ALARM, !completed && reminderEnabled ? 1 : 0);
+        ev.put(Events.HAS_ALARM, reminderEnabled ? 1 : 0);
         if(!preserveOriginal){
             ev.put(Events.DESCRIPTION, description != null ? description : "");ev.put(Events.EVENT_COLOR, 0x4F6EF7);
             ev.put(Events.CUSTOM_APP_PACKAGE,context.getPackageName());ev.put(Events.CUSTOM_APP_URI,new Uri.Builder().scheme("qidai").authority("task").appendPath(taskId).build().toString());
         }
-        boolean adjustReminders=completed||!preserveOriginal||previous==null||previous.optBoolean("reminderEnabled")!=(!completed&&reminderEnabled)||previous.optInt("reminderLeadMin")!=reminderLeadMin;
+        boolean adjustReminders=!preserveOriginal||previous==null||previous.optBoolean("reminderEnabled")!=reminderEnabled||previous.optInt("reminderLeadMin")!=reminderLeadMin;
 
         long eventId;
         if (existing > 0) {
@@ -338,13 +341,13 @@ public final class CalendarRepository {
         context.getSharedPreferences("calendar-external",0).edit().putBoolean(taskId,external).apply();
         context.getSharedPreferences("calendar-origins",0).edit().putLong(taskId,calId).apply();
 
-        if (completed || !reminderEnabled) {
+        if (!reminderEnabled) {
             // Removing Reminders alone leaves already scheduled/fired CalendarAlerts behind.
             ContentValues alert=new ContentValues();alert.put(CalendarAlerts.STATE,CalendarAlerts.STATE_DISMISSED);
             cr.update(CalendarAlerts.CONTENT_URI,alert,CalendarAlerts.EVENT_ID+"=?",new String[]{String.valueOf(eventId)});
         }
 
-        if (adjustReminders && !completed && reminderEnabled) {
+        if (adjustReminders && reminderEnabled) {
             ContentValues rem = new ContentValues();
             rem.put(Reminders.EVENT_ID, eventId);
             rem.put(Reminders.MINUTES, reminderLeadMin);
