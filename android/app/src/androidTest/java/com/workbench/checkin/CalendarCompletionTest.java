@@ -19,7 +19,8 @@ import static org.junit.Assert.*;
 @RunWith(AndroidJUnit4.class)
 public class CalendarCompletionTest {
     private int rows(Context context,android.net.Uri uri,String column,long id) {
-        try(Cursor cursor=context.getContentResolver().query(uri,new String[]{"_id"},column+"=?",new String[]{String.valueOf(id)},null)){
+        String selection=column+"=?"+(uri.equals(Events.CONTENT_URI)?" AND "+Events.DELETED+"=0":"");
+        try(Cursor cursor=context.getContentResolver().query(uri,new String[]{"_id"},selection,new String[]{String.valueOf(id)},null)){
             assertNotNull(cursor);return cursor.getCount();
         }
     }
