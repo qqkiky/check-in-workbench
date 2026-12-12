@@ -2,7 +2,7 @@ import { useStore } from '@/store'
 import { flushPrivateStorage } from './appStorage'
 import { fmtDate, dt } from '@/utils/date'
 import { buildTodayAgenda } from './todayAgenda'
-import { taskOccursOnDate, recurrenceShortLabel } from '@/utils/recurrence'
+import { taskOccursOnDate, recurrenceShortLabel, taskRecordOnDate } from '@/utils/recurrence'
 import { accountBalance, formatMoney } from '@/utils/accounting'
 import { syncTasksToCalendar, isCalendarSyncEnabled } from '@/capacitor/task-calendar'
 import type { Task, Transaction, Account, CheckInRecord } from '@/types'
@@ -11,7 +11,7 @@ export const AGENT_ACTIONS = ['list_tasks','add_task','update_task','complete_ta
 export interface AgentArgs {
   action: typeof AGENT_ACTIONS[number]
   pendingOnly?:boolean; query?: string; title?: string; content?: string; date?: string; time?: string
-  completedDate?: string; completedTime?: string; startedTime?: string; sourceNote?: string; completed?: boolean
+  completedDate?: string; completedTime?: string; startedTime?: string; sourceNote?: string; completed?: boolean; weeklyFlexible?: boolean
   targetDate?: string; startDate?: string; endDate?: string; duration?: number; recurrence?: string; weekdays?: number[]; monthDay?: number
   type?: string; amountCents?: number; account?: string; category?: string; note?: string
   name?: string; accountType?: string; initialBalanceCents?: number; fromAccount?: string; toAccount?: string; feeCents?: number
@@ -25,7 +25,7 @@ export interface AgentTaskDraft {
   note?: {id:string;guard:string;label:string;callId?:string}
 }
 export interface AgentResult { proposalId?:string; text: string; modelStatus: string; pending?: PendingAgentAction; draft?: AgentTaskDraft; callId?: string }
-const fields = ['pendingOnly','completed','startedTime','sourceNote','action','query','title','content','date','time','completedDate','completedTime','targetDate','startDate','endDate','duration','recurrence','weekdays','monthDay','type','amountCents','account','category','note','name','accountType','initialBalanceCents','fromAccount','toAccount','feeCents']
+const fields = ['weeklyFlexible','pendingOnly','completed','startedTime','sourceNote','action','query','title','content','date','time','completedDate','completedTime','targetDate','startDate','endDate','duration','recurrence','weekdays','monthDay','type','amountCents','account','category','note','name','accountType','initialBalanceCents','fromAccount','toAccount','feeCents']
 function text(value: unknown, label: string, max=200): string {
   if(typeof value!=='string'||!value.trim()||value.length>max)throw new Error(`请明确${label}`)
   return value.trim()
@@ -62,7 +62,9 @@ function taskFields(args:AgentArgs,current:Task|null) {
   if(args.duration!==undefined&&(!Number.isInteger(args.duration)||args.duration<1||args.duration>1440))throw new Error('请明确有效时长')
   patch.duration=args.duration??current?.duration??30
   patch.weekdays=args.weekdays??current?.weekdays;patch.monthDay=args.monthDay??current?.monthDay
-  if(recurrence==='weekly'&&(!patch.weekdays?.length||patch.weekdays.some(day=>!Number.isInteger(day)||day<0||day>6)))throw new Error('请明确每周哪几天')
+  patch.weeklyFlexible=recurrence==='weekly'&&(args.weeklyFlexible??(args.weekdays!==undefined?false:current?.weeklyFlexible))||undefined
+  if(patch.weeklyFlexible){patch.weekdays=undefined;patch.scheduledTime=undefined;patch.reminderEnabled=false;patch.calendarAllDay=false}
+  if(recurrence==='weekly'&&!patch.weeklyFlexible&&(!patch.weekdays?.length||patch.weekdays.some(day=>!Number.isInteger(day)||day<0||day>6)))throw new Error('请明确每周哪几天')
   if(recurrence==='monthly'&&(!Number.isInteger(patch.monthDay)||patch.monthDay!<1||patch.monthDay!>31))throw new Error('请明确每月几号')
   const label=`${patch.title} · ${recurrence==='none'?(patch.scheduledDate||'日期未定'):recurrenceShortLabel(patch as Task)} ${patch.scheduledTime||'时间未定'}`
   return {patch,label}
@@ -99,7 +101,7 @@ export async function saveAgentTasks(rows:{draft:AgentTaskDraft;categoryId:strin
 export async function executeWorkbench(raw: AgentArgs, approval?: PendingAgentAction): Promise<AgentResult> {
   if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).some(key=>!fields.includes(key))||!AGENT_ACTIONS.includes(raw.action))throw new Error('助手返回了不支持的操作，未执行')
   const args=Object.fromEntries(Object.entries(raw).filter(([,value])=>value!==null&&value!==undefined)) as unknown as AgentArgs
-  for(const [key,value] of Object.entries(args))if(['pendingOnly','completed'].includes(key)?typeof value!=='boolean':!['duration','monthDay','amountCents','initialBalanceCents','feeCents','weekdays'].includes(key)&&typeof value!=='string')throw new Error('助手返回的字段格式不正确，未执行')
+  for(const [key,value] of Object.entries(args))if(['pendingOnly','completed','weeklyFlexible'].includes(key)?typeof value!=='boolean':!['duration','monthDay','amountCents','initialBalanceCents','feeCents','weekdays'].includes(key)&&typeof value!=='string')throw new Error('助手返回的字段格式不正确，未执行')
   if(args.weekdays!==undefined&&(!Array.isArray(args.weekdays)||args.weekdays.some(day=>!Number.isInteger(day)||day<0||day>6)))throw new Error('请明确每周哪几天')
   if(args.note!==undefined&&args.note.length>1000)throw new Error('备注太长，请缩短后重试')
   const s=useStore.getState(), today=fmtDate(new Date())
@@ -119,9 +121,16 @@ export async function executeWorkbench(raw: AgentArgs, approval?: PendingAgentAc
     const start=args.date||args.startDate,end=args.date||args.endDate
     if((start&&!end)||(!start&&end))throw new Error('请提供查询的起止日期')
     if(start&&end&&dt.differenceInDays(new Date(end+'T00:00:00'),new Date(start+'T00:00:00'))>366)throw new Error('请把待办查询范围缩短到一年内')
-    const allRows=start&&end?dt.eachDayOfInterval({start:new Date(start+'T00:00:00'),end:new Date(end+'T00:00:00')}).flatMap(day=>selected.filter(item=>taskOccursOnDate(item,day)).map(item=>({item,day:fmtDate(day)}))):selected.map(item=>({item,day:item.scheduledDate||today}))
-    const rows=args.pendingOnly&&start===today&&end===today?buildTodayAgenda(s.tasks,s.records,new Date()).pending.map(row=>({item:row.task,day:row.dateKey})):args.pendingOnly?allRows.filter(({item,day})=>!s.records.some(record=>record.taskId===item.id&&(item.recurrence==='none'||record.date===day))):allRows
-    return {text:rows.length?rows.slice(0,50).map(({item,day})=>`${s.records.some(record=>record.taskId===item.id&&(item.recurrence==='none'||record.date===day))?'✅':'□'} ${start?day:recurrenceShortLabel(item)||item.scheduledDate||'未指定日期'} ${item.scheduledTime||''} ${item.title}［${item.id}］`).join('\n')+(rows.length>50?`\n共${rows.length}项，仅展示前50项`:''):'没有符合条件的待办',modelStatus:'查询已在本机完成，结果仅向用户显示'}
+    const candidates=start&&end?dt.eachDayOfInterval({start:new Date(start+'T00:00:00'),end:new Date(end+'T00:00:00')}).flatMap(day=>selected.filter(item=>taskOccursOnDate(item,day)).map(item=>({item,day:fmtDate(day)}))):selected.map(item=>({item,day:item.scheduledDate||today}))
+    const seen=new Set<string>()
+    const allRows=candidates.filter(({item,day})=>{
+      if(!item.weeklyFlexible)return true
+      const key=item.id+'@'+fmtDate(dt.startOfWeek(new Date(day+'T00:00:00'),1))
+      if(seen.has(key))return false
+      seen.add(key);return true
+    })
+    const rows=args.pendingOnly&&start===today&&end===today?buildTodayAgenda(s.tasks,s.records,new Date()).pending.map(row=>({item:row.task,day:row.dateKey})):args.pendingOnly?allRows.filter(({item,day})=>!s.records.some(record=>record.taskId===item.id&&(item.recurrence==='none'||record.id===taskRecordOnDate(item,s.records,day)?.id))):allRows
+    return {text:rows.length?rows.slice(0,50).map(({item,day})=>`${s.records.some(record=>record.taskId===item.id&&(item.recurrence==='none'||record.id===taskRecordOnDate(item,s.records,day)?.id))?'✅':'□'} ${start?day:recurrenceShortLabel(item)||item.scheduledDate||'未指定日期'} ${item.scheduledTime||''} ${item.title}［${item.id}］`).join('\n')+(rows.length>50?`\n共${rows.length}项，仅展示前50项`:''):'没有符合条件的待办',modelStatus:'查询已在本机完成，结果仅向用户显示'}
   }
   if(args.action==='add_task'||args.action==='update_task') {
     const current=args.action==='update_task'?selectTask():null
@@ -154,20 +163,20 @@ export async function executeWorkbench(raw: AgentArgs, approval?: PendingAgentAc
       return {text:label,modelStatus:'事项已整理，等待用户选择分类并保存，尚未写入',draft}
     }
     const changesCycle=(args.recurrence!==undefined&&args.recurrence!==current.recurrence)
-      ||args.weekdays!==undefined||args.monthDay!==undefined
+      ||args.weeklyFlexible!==undefined||args.weekdays!==undefined||args.monthDay!==undefined
     if(!changesCycle&&current.recurrence!=='none'&&args.date&&args.date!==(args.targetDate||today)) {
       const day=args.targetDate||today
       if(!taskOccursOnDate(current,new Date(day+'T00:00:00')))throw new Error('原日期没有这项习惯，请明确要移动哪一天')
       if(s.records.some(record=>record.taskId===current.id&&record.date===day))throw new Error('这一次已经完成，请明确要移动哪一天的未完成习惯')
       const {id,createdAt,updatedAt,...base}=current
-      run=()=>{s.updateTask(current.id,{excludedDates:[...new Set([...(current.excludedDates||[]),day])]});s.addTask({...base,...patch,recurrence:'none',weekdays:undefined,monthDay:undefined,excludedDates:[],isQuick:false} as Omit<Task,'id'|'createdAt'|'updatedAt'>)}
+      run=()=>{s.updateTask(current.id,{excludedDates:[...new Set([...(current.excludedDates||[]),day])]});s.addTask({...base,...patch,recurrence:'none',weeklyFlexible:undefined,weekdays:undefined,monthDay:undefined,excludedDates:[],isQuick:false} as Omit<Task,'id'|'createdAt'|'updatedAt'>)}
     } else run=()=>s.updateTask(current.id,patch)
   } else if(args.action==='complete_task'||args.action==='update_completion_time'||args.action==='reopen_task') {
     if(args.action==='reopen_task'&&(args.time||args.completedTime||args.completedDate))throw new Error('修改完成时间请使用 update_completion_time；本次保留已完成状态')
     const task=selectTask(), taskRecords=s.records.filter(item=>item.taskId===task.id)
     const day=args.date?date(args.date):args.targetDate?date(args.targetDate):task.recurrence==='none'?(taskRecords[0]?.date||task.scheduledDate||today):today
     if(!day)throw new Error('请明确完成日期')
-    const record=taskRecords.find(item=>item.date===day)
+    const record=taskRecordOnDate(task,taskRecords,day)
     label=`${day} ${task.title}`;calendar=true
     if(args.action==='reopen_task')run=()=>{if(record)s.deleteRecord(record.id)}
     else {

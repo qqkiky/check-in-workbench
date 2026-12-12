@@ -358,3 +358,18 @@ test('converting a note is guarded, confirms completion, and deleting a note nev
  await a.saveAgentTasks(rows);
  assert.deepEqual(f.state.notes.map(note=>note.id),[keep]);assert.equal(f.state.tasks.length,1);assert.equal(f.state.records.length,1);
 });
+
+
+test('weekly flexible drafts omit clocks, share completion across the week, and reopen the original record',async()=>{
+ const {fixture:f,service:a}=await load()
+ const draft=await a.executeWorkbench({action:'add_task',title:'大扫除',recurrence:'weekly',weeklyFlexible:true})
+ assert.equal(draft.draft.task.weeklyFlexible,true);assert.equal(draft.draft.task.scheduledTime,undefined)
+ await a.saveAgentTasks([{draft:draft.draft,categoryId:'life'}])
+ const task=f.state.tasks[0];await a.executeWorkbench({action:'complete_task',query:task.id,date:'2026-12-08'})
+ await a.executeWorkbench({action:'complete_task',query:task.id,date:'2026-12-10'})
+ assert.equal(f.state.records.length,1)
+ const result=await a.executeWorkbench({action:'list_tasks',startDate:'2026-12-07',endDate:'2026-12-13',pendingOnly:true})
+ assert.match(result.text,/没有符合/)
+ await a.executeWorkbench({action:'reopen_task',query:task.id,date:'2026-12-11'})
+ assert.equal(f.state.records.length,0)
+})

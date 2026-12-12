@@ -48,7 +48,7 @@ public class CoachDailyWorker extends Worker {
   java.util.Calendar cutoff=java.util.Calendar.getInstance();cutoff.setTime(new SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).parse(day));cutoff.add(java.util.Calendar.DAY_OF_YEAR,-42);
   String oldest=date(cutoff.getTimeInMillis());
   for(int i=0;i<rawTasks.length()&&tasks.length()<200;i++){JSONObject t=rawTasks.getJSONObject(i);if(t.optLong("archivedAt")>0)continue;
-   JSONObject safe=pick(t,"id","title","scheduledDate","scheduledTime","recurrence","weekdays","monthDay","excludedDates");
+   JSONObject safe=pick(t,"id","title","scheduledDate","scheduledTime","recurrence","weeklyFlexible","weekdays","monthDay","excludedDates");
    JSONArray completed=new JSONArray();for(int j=0;j<records.length();j++){JSONObject r=records.getJSONObject(j);String d=r.optString("date");if(t.optString("id").equals(r.optString("taskId"))&&d.compareTo(day)<=0&&d.compareTo(oldest)>=0)completed.put(d);}
    safe.put("completedDates",completed);tasks.put(safe);
   }

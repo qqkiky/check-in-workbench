@@ -28,7 +28,7 @@ export function TodayAgenda({agenda,categories,compact,onCheckIn,onSkip,onEdit,o
     }
     return <div key={`${task.id}@${dateKey}`} data-task-id={task.id} data-occurrence={dateKey} className={`agenda-task ${overdue?'is-overdue':next?'is-next':''} ${record?'is-done':''}`} style={{backgroundColor:habitBackground(task,category?.color)}}>
       <button type="button" onClick={()=>onEdit(task.id)} className="agenda-task-content" aria-label={`编辑任务：${title}`}>
-        <span className="agenda-task-time">{overdue&&compact?'逾期':task.scheduledTime||(task.calendarAllDay?'全天':'时间待定')}</span>
+        <span className="agenda-task-time">{overdue&&compact?'逾期':task.weeklyFlexible?'本周内':task.scheduledTime||(task.calendarAllDay?'全天':'时间待定')}</span>
         <span className="min-w-0 flex-1">
           <span className="agenda-task-title">{title}</span>
           {(!compact||record)&&<span className="agenda-task-meta">{record?`完成于 ${completionLabel}${title!==task.title?` · 来自习惯 ${task.title}`:''}`:[recurrence,category?.name].filter(Boolean).join(' · ')||'临时事项'}{!record&&task.target?` · 目标 ${task.target}${task.unit||''}`:''}</span>}
@@ -36,7 +36,7 @@ export function TodayAgenda({agenda,categories,compact,onCheckIn,onSkip,onEdit,o
         {overdue&&!compact&&<span className="agenda-badge">逾期</span>}
         {task.priority==='high'&&!overdue&&<span className="text-xs text-orange-600 shrink-0">重要</span>}
       </button>
-      {!record && recurrence && !task.isQuick && onSkip && (
+      {!record && recurrence && !task.weeklyFlexible && !task.isQuick && onSkip && (
         <button type="button" className="agenda-skip" aria-label={`跳过本次：${title}`} onClick={() => onSkip(task.id,dateKey)}>跳过</button>
       )}
       <button type="button" className={`agenda-check ${record?'checked':''}`} aria-label={`${record?'取消完成':'标记完成'}：${title}`} onClick={()=>onCheckIn(task.id,!!record,dateKey)}>{record&&<Icons.Check size={17}/>}</button>

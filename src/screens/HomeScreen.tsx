@@ -15,7 +15,7 @@ import { APP_NAME } from '@/types'
 import { APP_VERSION } from '@/version'
 import { TodayAgenda } from '@/components/tasks/TodayAgenda'
 import { buildTodayAgenda } from '@/services/todayAgenda'
-import { taskOccursOnDate } from '@/utils/recurrence'
+import { taskOccursOnDate, taskRecordOnDate } from '@/utils/recurrence'
 import { checkInTimes, isNextDay } from '@/utils/checkIn'
 
 type DayTab = 'today' | 'week' | 'quick'
@@ -99,7 +99,7 @@ export function HomeScreen({compact=false,onOpenAgent}:{compact?:boolean;onOpenA
   const weekTaskInstances = useMemo(() => {
     const out: Array<{ task: Task; dateKey: string }> = []
     for (const t of tasks) {
-      if (t.archivedAt || t.isQuick) continue
+      if (t.archivedAt || t.isQuick || t.weeklyFlexible) continue
       if (t.recurrence === 'weekly' && t.weekdays && t.weekdays.length) {
         for (const d of weekDates) {
           if (taskOccursOnDate(t,d)) out.push({ task: t, dateKey: fmtDate(d) })
@@ -176,7 +176,7 @@ export function HomeScreen({compact=false,onOpenAgent}:{compact?:boolean;onOpenA
     if (!task) return
     if (done) {
       // 取消打卡：删除该日期的对应记录
-      const rec = records.find((r) => r.taskId === taskId && r.date === dateKey)
+      const rec = taskRecordOnDate(task,records,dateKey)
       if (rec) {
         deleteRecord(rec.id)
         showToast('已取消打卡')
@@ -317,6 +317,19 @@ export function HomeScreen({compact=false,onOpenAgent}:{compact?:boolean;onOpenA
         </>}
 
         {viewMode === 'week' && (
+          <>
+          <section className="agenda-section" aria-label="本周内完成">
+            {tasks.some(t=>t.weeklyFlexible&&!t.archivedAt&&weekDates.some(d=>taskOccursOnDate(t,d)))&&<>
+              <h2>本周内完成 · 每周一次</h2>
+              <div className="space-y-2">{tasks.filter(t=>t.weeklyFlexible&&!t.archivedAt&&weekDates.some(d=>taskOccursOnDate(t,d))).map(task=>{
+                const day=isCurrentWeek?fmtDate(today):fmtDate(weekDates.find(d=>taskOccursOnDate(task,d))!),record=taskRecordOnDate(task,records,day)
+                return <div key={task.id} data-task-id={task.id} className="agenda-task">
+                  <button className="agenda-task-content" onClick={()=>{setEditingTaskId(task.id);setShowForm(true)}}><span className="agenda-task-time">本周内</span><span className="agenda-task-title">{task.title}</span></button>
+                  <button className={'agenda-check '+(record?'checked':'')} aria-label={`${record?'取消完成':'标记完成'}：${task.title}`} onClick={()=>handleCheckIn(task.id,!!record,record?.date||day)}>{record&&<Icons.Check size={17}/>}</button>
+                </div>
+              })}</div>
+            </>}
+          </section>
           <WeekView
             weekDates={weekDates}
             today={today}
@@ -331,6 +344,7 @@ export function HomeScreen({compact=false,onOpenAgent}:{compact?:boolean;onOpenA
             }}
             onPickDate={handlePickDate}
           />
+          </>
         )}
 
         {viewMode === 'quick' && (

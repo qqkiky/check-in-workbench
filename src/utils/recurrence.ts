@@ -1,5 +1,5 @@
-import type { Task } from '@/types'
-import { fmtDate } from '@/utils/date'
+import type { Task, CheckInRecord } from '@/types'
+import { dt, fmtDate } from '@/utils/date'
 
 const WEEKDAY_SHORT = ['日', '一', '二', '三', '四', '五', '六']
 
@@ -18,6 +18,7 @@ export function taskOccursOnDate(task: Task, date: Date): boolean {
     case 'daily':
       return true
     case 'weekly':
+      if(task.weeklyFlexible)return true
       return !task.weekdays || task.weekdays.length === 0 || task.weekdays.includes(dow)
     case 'monthly':
       return task.monthDay === date.getDate()
@@ -33,6 +34,7 @@ export function recurrenceShortLabel(task: Task): string | null {
     case 'daily':
       return '每日'
     case 'weekly': {
+      if(task.weeklyFlexible)return '每周一次 · 不限日期'
       if (task.weekdays && task.weekdays.length > 0) {
         // 整周 → 简写为「每周」
         if (task.weekdays.length === 7) return '每周'
@@ -47,4 +49,11 @@ export function recurrenceShortLabel(task: Task): string | null {
     default:
       return null
   }
+}
+
+/** Flexible weekly tasks share one completion across Monday through Sunday. */
+export function taskRecordOnDate(task: Task, records: CheckInRecord[], day: string): CheckInRecord | undefined {
+  if(task.recurrence!=='weekly'||!task.weeklyFlexible)return records.find(r=>r.taskId===task.id&&r.date===day)
+  const date=new Date(day+'T00:00:00'),start=fmtDate(dt.startOfWeek(date,1)),end=fmtDate(dt.endOfWeek(date,1))
+  return records.find(r=>r.taskId===task.id&&r.date>=start&&r.date<=end)
 }

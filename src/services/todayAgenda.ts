@@ -1,7 +1,7 @@
 import type { Task, CheckInRecord } from '@/types'
 import { fmtDate } from '@/utils/date'
 import { isNextDay } from '@/utils/checkIn'
-import { taskOccursOnDate } from '@/utils/recurrence'
+import { taskOccursOnDate, taskRecordOnDate } from '@/utils/recurrence'
 
 export interface AgendaItem { task:Task; dateKey:string; record?:CheckInRecord; overdue:boolean }
 
@@ -12,7 +12,7 @@ export function buildTodayAgenda(tasks:Task[],records:CheckInRecord[],viewDate:D
     if(task.archivedAt)continue
     const own=records.filter(record=>record.taskId===task.id)
     const single=task.recurrence==='none'||task.isQuick
-    const record=single?own[0]:own.find(record=>record.date===day)
+    const record=single?own[0]:taskRecordOnDate(task,own,day)
     const due=task.scheduledDate
     const scheduled=task.isQuick?!due||due===day:taskOccursOnDate(task,viewDate)
     const carry=isToday&&single&&!record&&!!due&&due<day

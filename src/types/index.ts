@@ -38,6 +38,7 @@ export interface Task {
   duration?: number       // 计划分钟数
   recurrence: Recurrence  // 重复方式：不重复 / 每日 / 每周 / 每月
   weekdays?: number[]     // 每周重复日 [0-6]，recurrence==='weekly' 时生效
+  weeklyFlexible?: boolean // 每周完成一次，不固定日期（周一至周日）
   monthDay?: number       // 每月几号重复，recurrence==='monthly' 时生效（1-31）
   excludedDates?: string[] // 仅取消指定日期的重复实例，保留后续习惯
   priority?: 'low' | 'normal' | 'high'

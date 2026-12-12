@@ -43,7 +43,7 @@ export async function requestNotificationPermission(): Promise<
 /** 计算任务下一次应提醒的时间（含提前量），向前扫描 7 天；无合适时间返回 null。
  *  catchupMs：允许「刚过去多久内」补发（首屏打开时放宽到 2 小时，平时 5 分钟）。 */
 function nextReminderTime(task: Task, now: Date, catchupMs: number = CATCHUP_MS): Date | null {
-  if (!task.scheduledTime) return null
+  if (task.weeklyFlexible || !task.scheduledTime) return null
   const [hh, mm] = task.scheduledTime.split(':').map(Number)
   const lead = task.reminderLead ?? 0
   for (let dayOffset = 0; dayOffset <= 7; dayOffset++) {

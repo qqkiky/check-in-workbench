@@ -4,7 +4,7 @@ import { DEFAULT_CATEGORIES, DEFAULT_ACCT_CATEGORIES, DEFAULT_ACCT_ACCOUNTS } fr
 import { storage } from '@/services/storage'
 import { todayStr, friendlyDate, fmtDate, dt } from '@/utils/date'
 import { generateSeedData } from '@/utils/seed'
-import { taskOccursOnDate } from '@/utils/recurrence'
+import { taskOccursOnDate, taskRecordOnDate } from '@/utils/recurrence'
 import { syncTaskToCalendar, removeTaskFromCalendar } from '@/capacitor/task-calendar'
 import { planCalendarDeletions } from '@/services/calendarDeletion'
 import { rollOverdueTasks } from '@/services/taskRollover'
@@ -264,6 +264,8 @@ export const useStore = create<StoreState>((set, get) => ({
   },
 
   addRecord(record) {
+    const currentTask=get().tasks.find(task=>task.id===record.taskId)
+    if(currentTask?.weeklyFlexible&&taskRecordOnDate(currentTask,get().records,record.date))return
     const newRec: CheckInRecord = { ...record, id: uid('r') }
     const next = [newRec, ...get().records]
     storage.setRecords(next)
@@ -527,9 +529,7 @@ export const useStore = create<StoreState>((set, get) => ({
     return tasks
       .filter((t) => taskOccursOnDate(t, today))
       .map((task) => {
-        const record = get().records.find(
-          (r) => r.taskId === task.id && r.date === todayStr
-        )
+        const record = taskRecordOnDate(task,get().records,todayStr)
         return { ...task, completed: !!record, record }
       })
       .sort((a, b) => {
@@ -546,9 +546,7 @@ export const useStore = create<StoreState>((set, get) => ({
       .filter((t) => !t.archivedAt)
       .filter((t) => taskOccursOnDate(t, today))
       .filter((t) => {
-        const record = get().records.find(
-          (r) => r.taskId === t.id && r.date === todayStr
-        )
+        const record = taskRecordOnDate(t,get().records,todayStr)
         return !record
       })
   },

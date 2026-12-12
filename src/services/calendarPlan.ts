@@ -16,7 +16,7 @@ export interface CalendarEvent {
 
 export function buildCalendarEvents(task: Task, records: CheckInRecord[], now = new Date()): CalendarEvent[] {
   const allDay=!!task.calendarAllDay&&!task.scheduledTime
-  if (task.archivedAt || (!task.scheduledTime&&!allDay)) return []
+  if ((task.recurrence==='weekly'&&task.weeklyFlexible) || task.archivedAt || (!task.scheduledTime&&!allDay)) return []
   const dates = new Set<string>()
   if (task.recurrence === 'none') {
     if (task.scheduledDate) dates.add(task.scheduledDate)

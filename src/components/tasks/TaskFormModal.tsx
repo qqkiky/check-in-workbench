@@ -48,6 +48,7 @@ export function TaskFormModal({ open, taskId, defaultCategoryId, defaultSchedule
   const [scheduledTime, setScheduledTime] = useState('09:00')
   const [scheduledDate, setScheduledDate] = useState(fmtDate(new Date()))
   const [recurrence, setRecurrence] = useState<Recurrence>('weekly')
+  const [weeklyFlexible, setWeeklyFlexible] = useState(false)
   const [weekdays, setWeekdays] = useState<number[]>([1, 2, 3, 4, 5])
   const [monthDay, setMonthDay] = useState(1)
   const [targetEnabled, setTargetEnabled] = useState(false)
@@ -71,6 +72,7 @@ export function TaskFormModal({ open, taskId, defaultCategoryId, defaultSchedule
         editing.recurrence ??
           (editing.weekdays && editing.weekdays.length ? 'weekly' : 'daily')
       )
+      setWeeklyFlexible(!!editing.weeklyFlexible)
       setWeekdays(editing.weekdays || [1, 2, 3, 4, 5])
       setMonthDay(editing.monthDay ?? 1)
       setTargetEnabled(!!editing.target)
@@ -86,6 +88,7 @@ export function TaskFormModal({ open, taskId, defaultCategoryId, defaultSchedule
       setScheduledTime('09:00')
       setScheduledDate(defaultScheduledDate || fmtDate(new Date()))
       setRecurrence('weekly')
+      setWeeklyFlexible(false)
       setWeekdays([1, 2, 3, 4, 5])
       setMonthDay(1)
       setTargetEnabled(false)
@@ -107,16 +110,19 @@ export function TaskFormModal({ open, taskId, defaultCategoryId, defaultSchedule
       showToast('请填写任务标题')
       return
     }
+    const flexible = recurrence === 'weekly' && weeklyFlexible
     const data = {
       title: title.trim(),
       description: description.trim() || undefined,
       categoryId,
-      scheduledTime: scheduledEnabled ? scheduledTime : undefined,
+      scheduledTime: !flexible && scheduledEnabled ? scheduledTime : undefined,
       scheduledDate,
       recurrence,
-      weekdays: recurrence === 'weekly' ? weekdays : undefined,
+      weeklyFlexible: flexible || undefined,
+      calendarAllDay: flexible ? false : editing?.calendarAllDay,
+      weekdays: recurrence === 'weekly' && !flexible ? weekdays : undefined,
       monthDay: recurrence === 'monthly' ? Math.min(31, Math.max(1, Number(monthDay) || 1)) : undefined,
-      reminderEnabled: scheduledEnabled ? reminderEnabled : false,
+      reminderEnabled: !flexible && scheduledEnabled ? reminderEnabled : false,
       reminderLead: scheduledEnabled ? reminderLead : 0,
       target: targetEnabled && target ? Number(target) : undefined,
       unit: targetEnabled && target ? unit.trim() || undefined : undefined,
@@ -227,6 +233,7 @@ export function TaskFormModal({ open, taskId, defaultCategoryId, defaultSchedule
             <label className="flex items-center justify-between mb-2">
               <span className="text-xs text-gray-500">计划时间（可选）</span>
               <button
+                disabled={recurrence === 'weekly' && weeklyFlexible}
                 onClick={() => setScheduledEnabled(!scheduledEnabled)}
                 className={`w-10 h-6 rounded-full transition-colors relative ${
                   scheduledEnabled ? 'bg-primary' : 'bg-gray-300'
@@ -239,7 +246,7 @@ export function TaskFormModal({ open, taskId, defaultCategoryId, defaultSchedule
                 />
               </button>
             </label>
-            {scheduledEnabled && (
+            {scheduledEnabled && !(recurrence === 'weekly' && weeklyFlexible) && (
               <input
                 type="time"
                 value={scheduledTime}
@@ -252,7 +259,7 @@ export function TaskFormModal({ open, taskId, defaultCategoryId, defaultSchedule
 
           {/* 计划日期（决定在周视图里落在哪一天） */}
           <div>
-            <label className="text-xs text-gray-500 mb-1 block">计划日期</label>
+            <label className="text-xs text-gray-500 mb-1 block">{recurrence === 'weekly' && weeklyFlexible ? '开始日期' : '计划日期'}</label>
             <input
               type="date"
               value={scheduledDate}
@@ -263,7 +270,7 @@ export function TaskFormModal({ open, taskId, defaultCategoryId, defaultSchedule
           </div>
 
           {/* 到点提醒（依赖计划时间） */}
-          {scheduledEnabled && (
+          {scheduledEnabled && !(recurrence === 'weekly' && weeklyFlexible) && (
             <div>
               <label className="flex items-center justify-between mb-2">
                 <span className="text-xs text-gray-500">到点提醒</span>
@@ -359,7 +366,11 @@ export function TaskFormModal({ open, taskId, defaultCategoryId, defaultSchedule
                 </button>
               ))}
             </div>
-            {recurrence === 'weekly' && (
+            {recurrence === 'weekly' && <div className="mt-2 space-y-2">
+              <div className="flex flex-wrap gap-2">{[false,true].map(flexible=><button key={String(flexible)} type="button" aria-pressed={weeklyFlexible===flexible} onClick={()=>{setWeeklyFlexible(flexible);if(flexible)setScheduledEnabled(false)}} className={'px-3 py-2 rounded-lg text-sm '+(weeklyFlexible===flexible?'bg-primary text-white':'bg-gray-100 text-gray-600')}>{flexible?'每周一次 · 不限日期':'固定星期'}</button>)}</div>
+              {weeklyFlexible&&<p className="text-xs text-gray-500">周一至周日任意一天完成一次即可。未完成时留在本周待办，下周重新开始，不设到点提醒。</p>}
+            </div>}
+            {recurrence === 'weekly' && !weeklyFlexible && (
               <div className="flex gap-1.5 mt-2">
                 {WEEKDAYS.map((w) => (
                   <button

@@ -53,7 +53,7 @@ export function CategoryHeatmap({records,categories,tasks,filterCategoryId,first
         <div className="rv-card-heading"><h3>分类事项完成度</h3><span className="rv-muted">已完成 / 应完成</span></div>
         {cats.map(cat=>{
           const list=tasks.filter(t=>t.categoryId===cat.id&&!t.archivedAt&&!t.isQuick).map(task=>({
-            task,expected:week.filter(d=>taskOccursOnDate(task,d)).length,done:keys.filter(key=>weekData.done.has(task.id+'|'+key)).length,
+            task,expected:task.weeklyFlexible?Number(week.some(d=>taskOccursOnDate(task,d))):week.filter(d=>taskOccursOnDate(task,d)).length,done:keys.filter(key=>weekData.done.has(task.id+'|'+key)).length,
           })).filter(row=>row.expected||row.done)
           const expected=list.reduce((n,row)=>n+row.expected,0),done=list.reduce((n,row)=>n+row.done,0)
           const color=reviewColor(cat)
