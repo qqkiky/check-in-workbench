@@ -142,6 +142,7 @@ export function HomeScreen({compact=false,onOpenAgent}:{compact?:boolean;onOpenA
     return groups
   }, [weekTaskInstances, weekDateKeys, records])
 
+  const flexibleWeekTasks = tasks.filter(t=>t.recurrence==='weekly'&&t.weeklyFlexible&&!t.archivedAt&&weekDates.some(d=>taskOccursOnDate(t,d)))
   const agenda = useMemo(() => buildTodayAgenda(tasks,records,viewDate,clock), [tasks,records,viewDate,clock])
 
   // ===== 公共 =====
@@ -319,10 +320,10 @@ export function HomeScreen({compact=false,onOpenAgent}:{compact?:boolean;onOpenA
         {viewMode === 'week' && (
           <>
           <section className="agenda-section" aria-label="本周内完成">
-            {tasks.some(t=>t.weeklyFlexible&&!t.archivedAt&&weekDates.some(d=>taskOccursOnDate(t,d)))&&<>
+            {flexibleWeekTasks.length>0&&<>
               <h2>本周内完成 · 每周一次</h2>
-              <div className="space-y-2">{tasks.filter(t=>t.weeklyFlexible&&!t.archivedAt&&weekDates.some(d=>taskOccursOnDate(t,d))).map(task=>{
-                const day=isCurrentWeek?fmtDate(today):fmtDate(weekDates.find(d=>taskOccursOnDate(task,d))!),record=taskRecordOnDate(task,records,day)
+              <div className="space-y-2">{flexibleWeekTasks.map(task=>{
+                const day=isCurrentWeek&&taskOccursOnDate(task,today)?fmtDate(today):fmtDate(weekDates.find(d=>taskOccursOnDate(task,d))!),record=taskRecordOnDate(task,records,day)
                 return <div key={task.id} data-task-id={task.id} className="agenda-task">
                   <button className="agenda-task-content" onClick={()=>{setEditingTaskId(task.id);setShowForm(true)}}><span className="agenda-task-time">本周内</span><span className="agenda-task-title">{task.title}</span></button>
                   <button className={'agenda-check '+(record?'checked':'')} aria-label={`${record?'取消完成':'标记完成'}：${task.title}`} onClick={()=>handleCheckIn(task.id,!!record,record?.date||day)}>{record&&<Icons.Check size={17}/>}</button>
@@ -335,6 +336,8 @@ export function HomeScreen({compact=false,onOpenAgent}:{compact?:boolean;onOpenA
             today={today}
             isCurrentWeek={isCurrentWeek}
             grouped={weekGrouped}
+            flexibleTotal={flexibleWeekTasks.length}
+            flexibleDone={flexibleWeekTasks.filter(task=>taskRecordOnDate(task,records,fmtDate(weekStart))).length}
             categories={categories}
             onCheckIn={handleCheckIn}
             onSkip={handleSkip}
@@ -497,12 +500,14 @@ export function HomeScreen({compact=false,onOpenAgent}:{compact?:boolean;onOpenA
 }
 
 function WeekView({
-  weekDates, today, isCurrentWeek, grouped, categories, onCheckIn, onSkip, onEdit, onPickDate,
+  weekDates, today, isCurrentWeek, grouped, flexibleTotal, flexibleDone, categories, onCheckIn, onSkip, onEdit, onPickDate,
 }: {
   weekDates: Date[]
   today: Date
   isCurrentWeek: boolean
   grouped: Record<string, Array<{ task: Task; record?: CheckInRecord }>>
+  flexibleTotal: number
+  flexibleDone: number
   categories: Category[]
   onCheckIn: (id: string, done: boolean, dateKey: string) => void
   onSkip: (id: string, dateKey: string) => void
@@ -511,13 +516,14 @@ function WeekView({
 }) {
   const todayKey = fmtDate(today)
   const allItems = Object.values(grouped).flat()
-  const doneCount = allItems.filter(item => item.record).length
+  const doneCount = allItems.filter(item => item.record).length + flexibleDone
+  const totalCount = allItems.length + flexibleTotal
 
   return (
     <div className="agenda-week">
       <div className="agenda-week-summary">
-        <strong>{isCurrentWeek ? '本周' : '所选周'}完成 {doneCount} / {allItems.length}</strong>
-        <progress aria-label="本周进度" value={doneCount} max={allItems.length || 1}/>
+        <strong>{isCurrentWeek ? '本周' : '所选周'}完成 {doneCount} / {totalCount}</strong>
+        <progress aria-label="本周进度" value={doneCount} max={totalCount || 1}/>
       </div>
       {weekDates.map(day => {
         const key = fmtDate(day)
