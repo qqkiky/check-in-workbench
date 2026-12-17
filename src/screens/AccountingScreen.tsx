@@ -14,6 +14,7 @@ import {
 } from 'recharts'
 import type { Transaction, AcctCategory, Account, Transfer } from '@/types'
 import { useStore } from '@/store'
+import { Modal } from '@/components/common/Modal'
 import { Icons } from '@/components/common/Icons'
 import { TransactionModal } from '@/components/accounting/TransactionModal'
 import { AccountModal } from '@/components/accounting/AccountModal'
@@ -25,6 +26,8 @@ import {
   aggregateByCategory,
   monthRange,
   filterTransactions,
+  groupByDay,
+  parseExactAmount,
   filterTransfers,
   groupFlowByDay,
   summarize,
@@ -38,12 +41,13 @@ import { fmtDate, dt } from '@/utils/date'
 type SubTab = 'flow' | 'stats' | 'accounts' | 'categories'
 
 interface PieDatum {
+  id: string
   name: string
   value: number
   color: string
 }
 
-function MiniDonut({ data, centerLabel, centerValue }: { data: PieDatum[]; centerLabel: string; centerValue: string }) {
+function MiniDonut({ data, centerLabel, centerValue, onSelect }: { data: PieDatum[]; centerLabel: string; centerValue: string; onSelect: (id:string)=>void }) {
   if (data.length === 0) {
     return <div className="py-8 text-center text-sm text-gray-400">暂无数据</div>
   }
@@ -53,9 +57,9 @@ function MiniDonut({ data, centerLabel, centerValue }: { data: PieDatum[]; cente
       <div className="relative shrink-0" style={{ width: 130, height: 130 }}>
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
-            <Pie data={data} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={40} outerRadius={62} paddingAngle={2} stroke="none">
+            <Pie data={data} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={40} outerRadius={62} paddingAngle={2} stroke="none" onClick={data=>onSelect(data.id)} style={{cursor:'pointer'}}>
               {data.map((d) => (
-                <Cell key={d.name} fill={d.color} />
+                <Cell key={d.id} fill={d.color} />
               ))}
             </Pie>
           </PieChart>
@@ -69,12 +73,12 @@ function MiniDonut({ data, centerLabel, centerValue }: { data: PieDatum[]; cente
         {data.slice(0, 6).map((d) => {
           const pct = total > 0 ? Math.round((d.value / total) * 100) : 0
           return (
-            <div key={d.name} className="flex items-center gap-2 text-[12px]">
+            <button type="button" key={d.id} onClick={()=>onSelect(d.id)} aria-label={`查看${d.name}明细`} className="w-full flex items-center gap-2 text-[12px] text-left py-1">
               <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: d.color }} />
               <span className="flex-1 truncate text-gray-700">{d.name}</span>
               <span className="text-gray-500">{formatMoney(d.value)}</span>
               <span className="text-gray-400 w-8 text-right">{pct}%</span>
-            </div>
+            </button>
           )
         })}
       </div>
@@ -120,6 +124,8 @@ export function AccountingScreen({compact=false}:{compact?:boolean}) {
   const [fCat, setFCat] = useState<string>('all')
   const [fAcc, setFAcc] = useState<string>('all')
   const [search, setSearch] = useState('')
+  const [amountSearch, setAmountSearch] = useState('')
+  const [statCategory,setStatCategory]=useState<{id:string;type:'income'|'expense';year:number;month?:number}|null>(null)
 
   const catMap = useMemo(() => new Map(acctCategories.map((c) => [c.id, c])), [acctCategories])
   const accMap = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts])
@@ -142,16 +148,16 @@ export function AccountingScreen({compact=false}:{compact?:boolean}) {
   const flowTxns = useMemo(() => {
     if (fType === 'transfer') return [] // 只看转账时不显示账目
     const base = scope === 'month' ? monthTxns : transactions
-    return filterTransactions(base, { type: fType, categoryId: fCat, accountId: fAcc, search })
-  }, [monthTxns, transactions, scope, fType, fCat, fAcc, search])
+    return filterTransactions(base, { type: fType, categoryId: fCat, accountId: fAcc, search, amount: amountSearch })
+  }, [monthTxns, transactions, scope, fType, fCat, fAcc, search, amountSearch])
 
   // 流水列表：转账（转账没有收支方向与分类，因此这两类筛选生效时不参与混排）
   const flowTransfers = useMemo(() => {
     if (fType === 'income' || fType === 'expense') return []
     if (fCat !== 'all') return []
     const base = scope === 'month' ? monthTransfers : transfers
-    return filterTransfers(base, { accountId: fAcc, search })
-  }, [monthTransfers, transfers, scope, fType, fCat, fAcc, search])
+    return filterTransfers(base, { accountId: fAcc, search, amount: amountSearch })
+  }, [monthTransfers, transfers, scope, fType, fCat, fAcc, search, amountSearch])
 
   const groups = groupFlowByDay(flowTxns, flowTransfers)
   const flowTransferSummary = summarizeTransfers(flowTransfers)
@@ -188,11 +194,13 @@ export function AccountingScreen({compact=false}:{compact?:boolean}) {
         return { day: `${day}`, 收入: s.income, 支出: s.expense }
       })
       const expenseByCat = aggregateByCategory(txns, acctCategories, 'expense').map((x) => ({
+        id: x.category.id,
         name: x.category.name,
         value: x.amount,
         color: x.category.color,
       }))
       const incomeByCat = aggregateByCategory(txns, acctCategories, 'income').map((x) => ({
+        id: x.category.id,
         name: x.category.name,
         value: x.amount,
         color: x.category.color,
@@ -211,11 +219,13 @@ export function AccountingScreen({compact=false}:{compact?:boolean}) {
         return d.getFullYear() === viewYear
       })
       const expenseByCat = aggregateByCategory(allYear, acctCategories, 'expense').map((x) => ({
+        id: x.category.id,
         name: x.category.name,
         value: x.amount,
         color: x.category.color,
       }))
       const incomeByCat = aggregateByCategory(allYear, acctCategories, 'income').map((x) => ({
+        id: x.category.id,
         name: x.category.name,
         value: x.amount,
         color: x.category.color,
@@ -223,6 +233,15 @@ export function AccountingScreen({compact=false}:{compact?:boolean}) {
       return { daily: monthly, expenseByCat, incomeByCat, summary: summarize(allYear) }
     }
   }, [statMode, transactions, viewYear, viewMonth, acctCategories])
+
+  const openStatCategory=(id:string,type:'income'|'expense')=>setStatCategory({id,type,year:viewYear,...(statMode==='month'?{month:viewMonth}:{})})
+  const categoryDetails=useMemo(()=>{
+    if(!statCategory)return []
+    const {year,month,id,type}=statCategory
+    const from=month?monthRange(year,month).start.getTime():new Date(year,0,1).getTime()
+    const to=month?monthRange(year,month).end.getTime():new Date(year+1,0,1).getTime()-1
+    return filterTransactions(transactions,{type,categoryId:id,from,to})
+  },[statCategory,transactions])
 
   const yFmt = (v: number) => {
     if (v >= 10000) return `${(v / 10000).toFixed(1)}w`
@@ -360,7 +379,7 @@ export function AccountingScreen({compact=false}:{compact?:boolean}) {
 
         {tab === 'flow' && (
           <div className="px-3 py-3">
-            {compact&&<button onClick={()=>setFiltersOpen(!filtersOpen)} className="text-xs text-primary mb-2 py-1">{filtersOpen?'收起筛选':'筛选与导出'}{fType!=='all'||fCat!=='all'||fAcc!=='all'||search?' · 已筛选':''}</button>}
+            {compact&&<button onClick={()=>setFiltersOpen(!filtersOpen)} className="text-xs text-primary mb-2 py-1">{filtersOpen?'收起筛选':'筛选与导出'}{fType!=='all'||fCat!=='all'||fAcc!=='all'||search||amountSearch?' · 已筛选':''}</button>}
             <div hidden={compact&&!filtersOpen}>
             {/* 筛选栏 */}
             <div className="flex items-center gap-2 mb-3 flex-wrap">
@@ -444,6 +463,13 @@ export function AccountingScreen({compact=false}:{compact?:boolean}) {
               </div>
             </div>
 
+            <div className="flex items-center gap-2 bg-white rounded-xl px-3 py-2 border border-gray-100 mb-3">
+              <span className="text-xs text-gray-500 shrink-0">金额 ¥</span>
+              <TextInput aria-label="按具体金额查账单" inputMode="decimal" value={amountSearch} onChange={e=>setAmountSearch(e.target.value)} placeholder="输入具体金额，如 28.30" className="min-w-0 flex-1 bg-transparent outline-none text-sm"/>
+              {amountSearch&&<button type="button" onClick={()=>setAmountSearch('')} className="text-primary text-xs shrink-0" aria-label="清除金额筛选">清除</button>}
+            </div>
+            {amountSearch.trim()&&parseExactAmount(amountSearch)===null&&<p role="alert" className="text-xs text-red-500 mb-2">请输入金额，最多两位小数</p>}
+
             </div>
             {/* 转账小计：只看转账时给出划转总额与手续费 */}
             {fType === 'transfer' && flowTransferSummary.count > 0 && (
@@ -461,7 +487,7 @@ export function AccountingScreen({compact=false}:{compact?:boolean}) {
             {groups.length === 0 ? (
               <div className="text-center text-gray-400 py-16">
                 <Icons.Wallet size={32} className="mx-auto mb-2 text-gray-300" />
-                <div className="text-sm">{fType === 'transfer' ? '还没有转账记录' : '本月还没有账目'}</div>
+                <div className="text-sm">{amountSearch||search||fCat!=='all'||fAcc!=='all'?'没有符合筛选条件的账单':fType === 'transfer' ? '还没有转账记录' : '本月还没有账目'}</div>
                 {fType === 'transfer' ? (
                   <button onClick={() => openTransfer()} className="mt-3 text-primary text-sm font-medium">转一笔 →</button>
                 ) : (
@@ -682,7 +708,10 @@ export function AccountingScreen({compact=false}:{compact?:boolean}) {
                       <YAxis
                         type="category"
                         dataKey="name"
-                        tick={{ fontSize: 11, fill: '#1C1C1E' }}
+                        tick={({x,y,payload}:any)=>{
+                          const d=(catView==='expense'?statData.expenseByCat:statData.incomeByCat)[payload.index]
+                          return <text x={x} y={y} dy={4} textAnchor="end" fill="#1C1C1E" fontSize={11} role="button" tabIndex={0} aria-label={`查看${payload.value}${catView==='expense'?'支出':'收入'}明细`} onClick={()=>d&&openStatCategory(d.id,catView)} onKeyDown={e=>{if((e.key==='Enter'||e.key===' ')&&d){e.preventDefault();openStatCategory(d.id,catView)}}} style={{cursor:'pointer'}}>{payload.value}</text>
+                        }}
                         axisLine={false}
                         tickLine={false}
                         width={68}
@@ -694,7 +723,7 @@ export function AccountingScreen({compact=false}:{compact?:boolean}) {
                       />
                       <Bar dataKey="value" radius={[0, 3, 3, 0]} maxBarSize={18}>
                         {(catView === 'expense' ? statData.expenseByCat : statData.incomeByCat).map((d) => (
-                          <Cell key={d.name} fill={d.color} />
+                          <Cell key={d.id} fill={d.color} cursor="pointer" onClick={()=>openStatCategory(d.id,catView)} />
                         ))}
                       </Bar>
                     </BarChart>
@@ -706,11 +735,11 @@ export function AccountingScreen({compact=false}:{compact?:boolean}) {
             {/* 分类占比环形图 */}
             <div className="bg-white rounded-2xl p-4 shadow-card">
               <h3 className="text-sm font-semibold mb-3">支出分类占比</h3>
-              <MiniDonut data={statData.expenseByCat} centerLabel="总支出" centerValue={formatMoney(statData.summary.expense)} />
+              <MiniDonut onSelect={id=>openStatCategory(id,'expense')} data={statData.expenseByCat} centerLabel="总支出" centerValue={formatMoney(statData.summary.expense)} />
             </div>
             <div className="bg-white rounded-2xl p-4 shadow-card">
               <h3 className="text-sm font-semibold mb-3">收入分类占比</h3>
-              <MiniDonut data={statData.incomeByCat} centerLabel="总收入" centerValue={formatMoney(statData.summary.income)} />
+              <MiniDonut onSelect={id=>openStatCategory(id,'income')} data={statData.incomeByCat} centerLabel="总收入" centerValue={formatMoney(statData.summary.income)} />
             </div>
           </div>
         )}
@@ -830,6 +859,23 @@ export function AccountingScreen({compact=false}:{compact?:boolean}) {
       </div>
 
       {/* 记一笔弹窗 */}
+      <Modal open={!!statCategory&&!txnOpen} onClose={()=>setStatCategory(null)} title={`${catMap.get(statCategory?.id||'')?.name||'分类'}${statCategory?.type==='income'?'收入':'消费'}清单`}>
+        {statCategory&&<>
+          <div className="mb-4 text-sm text-gray-500 flex flex-wrap gap-x-3 gap-y-1">
+            <span>{statCategory.year}年{statCategory.month?statCategory.month+'月':''}</span>
+            <span>{categoryDetails.length} 笔</span><strong className="text-gray-900">合计 {formatMoney(categoryDetails.reduce((sum,t)=>sum+t.amount,0))}</strong>
+          </div>
+          {categoryDetails.length===0&&<p className="text-center text-sm text-gray-400 py-6">该时段没有账单</p>}
+          {groupByDay(categoryDetails).map(group=><section key={group.dateKey} className="mb-4">
+            <h4 className="text-xs text-gray-500 mb-2">{group.dateKey}</h4>
+            <div className="divide-y divide-gray-100">{group.items.map(t=><button key={t.id} type="button" aria-label={`查看账单：${t.note||catMap.get(t.categoryId)?.name||'未分类'}`} onClick={()=>openEditTxn(t)} className="w-full flex items-start gap-3 py-3 text-left">
+              <div className="flex-1 min-w-0"><p className="text-sm font-medium break-words">{t.note||catMap.get(t.categoryId)?.name||'未分类'}</p><p className="text-xs text-gray-400 mt-1">{accMap.get(t.accountId)?.name||'已删除账户'} · {dt.format(new Date(t.datetime),'HH:mm')}</p></div>
+              <span className={'text-sm font-semibold tabular-nums shrink-0 '+(t.type==='income'?'text-green-600':'text-red-500')}>{t.type==='income'?'+':'-'}{formatMoney(t.amount)}</span>
+            </button>)}</div>
+          </section>)}
+        </>}
+      </Modal>
+
       <TransactionModal
         open={txnOpen}
         onClose={() => setTxnOpen(false)}

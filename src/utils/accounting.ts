@@ -81,8 +81,17 @@ export type FlowItem =
 export interface TransferFilter {
   accountId?: string | 'all' // 匹配转出或转入任一方
   search?: string
+  amount?: string // 精确金额（元）
   from?: number
   to?: number
+}
+
+/** Exact amount input is compared as integer cents, never as a substring. */
+export function parseExactAmount(value: string): number | null {
+  const match=/^(\d+)(?:\.(\d{0,2}))?$/.exec(value.trim())
+  if(!match)return null
+  const cents=Number(match[1])*100+Number((match[2]||'').padEnd(2,'0'))
+  return Number.isSafeInteger(cents)?cents:null
 }
 
 /** 转账筛选（账户维度匹配转出/转入双方） */
@@ -95,6 +104,7 @@ export function filterTransfers(transfers: Transfer[], f: TransferFilter): Trans
       }
       if (f.from !== undefined && t.datetime < f.from) return false
       if (f.to !== undefined && t.datetime > f.to) return false
+      if (f.amount?.trim() && Math.round(t.amount*100)!==parseExactAmount(f.amount)) return false
       if (kw && !(t.note || '').toLowerCase().includes(kw)) return false
       return true
     })
@@ -187,6 +197,7 @@ export interface TxnFilter {
   categoryId?: string | 'all'
   accountId?: string | 'all'
   search?: string
+  amount?: string // 精确金额（元）
   from?: number // 时间戳
   to?: number // 时间戳
 }
@@ -201,6 +212,7 @@ export function filterTransactions(transactions: Transaction[], f: TxnFilter): T
       if (f.accountId && f.accountId !== 'all' && t.accountId !== f.accountId) return false
       if (f.from !== undefined && t.datetime < f.from) return false
       if (f.to !== undefined && t.datetime > f.to) return false
+      if (f.amount?.trim() && Math.round(t.amount*100)!==parseExactAmount(f.amount)) return false
       if (kw) {
         const note = (t.note || '').toLowerCase()
         if (!note.includes(kw)) return false
